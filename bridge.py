@@ -16,10 +16,21 @@ from alerts import AlertManager
 from conf import S
 
 
+def _detail(msg: dict) -> str:
+    parts = []
+    if msg.get("co_ppm") is not None:
+        parts.append(f"CO {msg['co_ppm']} ppm")
+    if msg.get("temp_c") is not None:
+        parts.append(f"{msg['temp_c']} °C")
+    if msg.get("hum_pct") is not None:
+        parts.append(f"{msg['hum_pct']} %RH")
+    return ", ".join(parts)
+
+
 def run_bridge(stop: threading.Event | None = None) -> None:
     con = storage.connect(S.DB_PATH)
     alerts = AlertManager(S.NTFY_TOPIC, S.ALERT_REPEAT_S)
-    last_seen = {"t": time.time(), "offline_sent": False}
+    last_seen = {"t": time.time(), "offline_sent": False, "alert": ""}
     lock = threading.Lock()
 
     def on_event(partition_context, event):
@@ -39,9 +50,14 @@ def run_bridge(stop: threading.Event | None = None) -> None:
             last_seen["t"] = time.time()
             if last_seen["offline_sent"]:
                 storage.insert_event(con, "online", "Bear is back online")
+                alerts.maybe_notify("online")
                 last_seen["offline_sent"] = False
-            if alert and alerts.maybe_notify(alert, msg.get("mode")):
+            if alert and alerts.maybe_notify(alert, msg.get("mode"), detail=_detail(msg)):
                 storage.insert_event(con, "alert", alert)
+            if last_seen["alert"] and not alert:
+                storage.insert_event(con, "online", "Alarm cleared")
+                alerts.maybe_notify("cleared", detail=_detail(msg))
+            last_seen["alert"] = alert
         print(f"seq={msg.get('seq')} co={msg.get('co_ppm')} t={msg.get('temp_c')} alert={alert or '-'}")
 
     def watchdog():

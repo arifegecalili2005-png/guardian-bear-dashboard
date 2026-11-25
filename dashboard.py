@@ -95,6 +95,21 @@ div.stButton > button { width:100%; background:#0e151d; color:var(--txt); border
 div.stButton > button:hover { border-color:var(--info); color:var(--info); }
 div.stButton > button[kind="primary"] { background:var(--info); color:#04101c; border-color:var(--info); }
 [data-testid="stSidebar"] { display:none; }
+
+/* ---- phone / narrow screens: stack columns, smaller numbers ---- */
+@media (max-width: 760px) {
+  .block-container { padding: .6rem .7rem 2rem; }
+  div[data-testid="stHorizontalBlock"] { flex-direction: column !important; gap: .5rem !important; }
+  div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
+  div[data-testid="stHorizontalBlock"] > div[data-testid="column"] { width:100% !important; flex: 1 1 100% !important; min-width:100% !important; }
+  .kpi { height:auto; min-height:88px; padding:10px 14px; }
+  .kpi .val { font-size:26px; }
+  .topbar { padding:10px 12px; }
+  .brand small { display:block; margin-left:0; margin-top:2px; }
+  .banner { font-size:13px; padding:10px 12px; }
+  .log .row { grid-template-columns:54px 56px 1fr; }
+  div.stButton > button { min-height:46px; font-size:15px; }
+}
 </style>
 """, unsafe_allow_html=True)
 
