@@ -18,9 +18,17 @@ try:
             setattr(S, k, getattr(_local, k))
     S.FROM_SECRETS = False
 except ImportError:
-    import streamlit as st
-    for k, v in st.secrets.items():
-        setattr(S, k, v)
+    # Streamlit Cloud "Secrets" (st.secrets) or plain environment variables
+    # (Hugging Face Spaces / Render / Docker put secrets in the environment).
+    try:
+        import streamlit as st
+        for k, v in st.secrets.items():
+            setattr(S, k, v)
+    except Exception:  # noqa: BLE001  (no secrets.toml)
+        pass
+    for k, v in os.environ.items():
+        if k.isupper() and not hasattr(S, k) and (k.startswith(("IOTHUB", "DEVICE", "SERVICE", "EVENTHUB", "CONSUMER", "NTFY", "OFFLINE", "ALERT", "DB_"))):
+            setattr(S, k, int(v) if v.isdigit() else v)
     S.FROM_SECRETS = True
 
 # defaults
