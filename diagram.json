@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "author": "Group 2 - Guardian Bear",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu", "top": -140, "left": 160, "attrs": {} },
+    { "type": "wokwi-dht22", "id": "dht", "top": -150, "left": -120, "attrs": {} },
+    { "type": "wokwi-potentiometer", "id": "co", "top": 220, "left": -170, "attrs": {} },
+    { "type": "wokwi-rgb-led", "id": "eyeL", "top": -110, "left": 40, "attrs": { "common": "cathode" } },
+    { "type": "wokwi-rgb-led", "id": "eyeR", "top": -110, "left": 90, "attrs": { "common": "cathode" } },
+    { "type": "wokwi-buzzer", "id": "bz", "top": 200, "left": 200, "attrs": { "volume": "0.2" } },
+    { "type": "board-bmp180", "id": "bmp", "top": -150, "left": 300, "attrs": { "temperature": "21", "pressure": "101325" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+
+    [ "imu:VCC", "esp:3V3", "red", [] ],
+    [ "imu:GND", "esp:GND.1", "black", [] ],
+    [ "imu:SDA", "esp:21", "green", [] ],
+    [ "imu:SCL", "esp:22", "blue", [] ],
+
+    [ "dht:VCC", "esp:3V3", "red", [] ],
+    [ "dht:GND", "esp:GND.1", "black", [] ],
+    [ "dht:SDA", "esp:15", "orange", [] ],
+
+    [ "co:VCC", "esp:3V3", "red", [] ],
+    [ "co:GND", "esp:GND.1", "black", [] ],
+    [ "co:SIG", "esp:34", "purple", [] ],
+
+    [ "eyeL:R", "esp:25", "red", [] ],
+    [ "eyeL:G", "esp:26", "green", [] ],
+    [ "eyeL:B", "esp:27", "blue", [] ],
+    [ "eyeL:COM", "esp:GND.2", "black", [] ],
+
+    [ "eyeR:R", "esp:32", "red", [] ],
+    [ "eyeR:G", "esp:33", "green", [] ],
+    [ "eyeR:B", "esp:23", "blue", [] ],
+    [ "eyeR:COM", "esp:GND.2", "black", [] ],
+
+    [ "bz:2", "esp:19", "gold", [] ],
+    [ "bz:1", "esp:GND.3", "black", [] ],
+
+    [ "bmp:VCC", "esp:3V3", "red", [] ],
+    [ "bmp:GND", "esp:GND.1", "black", [] ],
+    [ "bmp:SDA", "esp:21", "green", [] ],
+    [ "bmp:SCL", "esp:22", "blue", [] ]
+  ],
+  "dependencies": {}
+}
