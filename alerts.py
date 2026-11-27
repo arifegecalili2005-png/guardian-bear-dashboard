@@ -1,4 +1,5 @@
 """Alert rules + phone notification (ntfy.sh). Kept separate so it can be tested."""
+import os
 import time
 
 import requests
@@ -35,23 +36,37 @@ class AlertManager:
         self.topic = ntfy_topic
         self.repeat_s = repeat_s
         self.last_sent: dict[str, float] = {}
+        self.pause_until, self.backoff_s = 0.0, 0
         self._send = send or self._send_ntfy
 
     def _send_ntfy(self, title: str, text: str, priority: str) -> bool:
         """Returns True only if ntfy accepted it. The result is printed (Render -> Logs)
         and also written to the dashboard event log, so problems are visible on screen."""
         headers = {"Title": title, "Priority": priority, "Tags": "teddy_bear"}
-        token = _setting("NTFY_TOKEN")       # optional: free ntfy.sh account token
+        # optional: access token of a free ntfy.sh account -> limits count per account,
+        # not per (shared) Render IP. Read straight from the environment as well.
+        token = (os.environ.get("NTFY_TOKEN") or _setting("NTFY_TOKEN") or "").strip().strip('"')
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        now = time.time()
+        if now < self.pause_until:               # back-off after an error: do not spam ntfy
+            return False
         try:
             r = requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
                               headers=headers, timeout=10)
-            ok, info = r.ok, f"ntfy {r.status_code}" + ("" if r.ok else f": {r.text[:100]}")
+            ok, info = r.ok, f"ntfy {r.status_code}" + ("" if r.ok else f": {r.text[:90]}")
         except Exception as e:  # noqa: BLE001  (no internet / DNS / timeout)
-            ok, info = False, f"ntfy FAILED: {str(e)[:100]}"
-        print(f"[NTFY] {info} topic={self.topic!r} prio={priority}", flush=True)
-        _log_event("ntfy" if ok else "alert", info if not ok else f"Phone notified ({priority})")
+            ok, info = False, f"ntfy FAILED: {str(e)[:90]}"
+        auth = "token" if token else "NO token"
+        if ok:
+            self.backoff_s = 0
+        else:   # 1 min, 2, 4 ... max 10 min between tries
+            self.backoff_s = min(600, max(60, self.backoff_s * 2))
+            self.pause_until = now + self.backoff_s
+            info += f" (next try in {self.backoff_s // 60} min)"
+        print(f"[NTFY] {info} topic={self.topic!r} auth={auth} prio={priority}", flush=True)
+        _log_event("ntfy" if ok else "alert",
+                   f"Phone notified ({priority}, {auth})" if ok else f"{info} [{auth}]")
         return ok
 
     def maybe_notify(self, alert: str, mode: str | None = None, now: float | None = None,
