@@ -14,6 +14,22 @@ ALERT_TEXT = {
 INFO_ALERTS = {"online", "cleared"}   # good news: low priority, never throttled away
 
 
+def _setting(name):
+    try:
+        from conf import S
+        return getattr(S, name, None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log_event(kind, text):
+    try:
+        import storage
+        storage.insert_event(storage.connect(_setting("DB_PATH") or "telemetry.db"), kind, text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class AlertManager:
     def __init__(self, ntfy_topic: str, repeat_s: int, send=None):
         self.topic = ntfy_topic
@@ -22,17 +38,21 @@ class AlertManager:
         self._send = send or self._send_ntfy
 
     def _send_ntfy(self, title: str, text: str, priority: str) -> bool:
-        """Returns True only if ntfy accepted it. Result is printed (Render -> Logs)."""
+        """Returns True only if ntfy accepted it. The result is printed (Render -> Logs)
+        and also written to the dashboard event log, so problems are visible on screen."""
+        headers = {"Title": title, "Priority": priority, "Tags": "teddy_bear"}
+        token = _setting("NTFY_TOKEN")       # optional: free ntfy.sh account token
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         try:
             r = requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
-                              headers={"Title": title, "Priority": priority, "Tags": "teddy_bear"},
-                              timeout=10)
-            print(f"[NTFY] {r.status_code} topic={self.topic} prio={priority}: {text[:60]}"
-                  + ("" if r.ok else f" -> {r.text[:120]}"), flush=True)
-            return r.ok
+                              headers=headers, timeout=10)
+            ok, info = r.ok, f"ntfy {r.status_code}" + ("" if r.ok else f": {r.text[:100]}")
         except Exception as e:  # noqa: BLE001  (no internet / DNS / timeout)
-            print(f"[NTFY] FAILED topic={self.topic}: {e}", flush=True)
-            return False
+            ok, info = False, f"ntfy FAILED: {str(e)[:100]}"
+        print(f"[NTFY] {info} topic={self.topic!r} prio={priority}", flush=True)
+        _log_event("ntfy" if ok else "alert", info if not ok else f"Phone notified ({priority})")
+        return ok
 
     def maybe_notify(self, alert: str, mode: str | None = None, now: float | None = None,
                      detail: str = "") -> bool:
