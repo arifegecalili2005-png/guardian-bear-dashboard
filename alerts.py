@@ -21,10 +21,18 @@ class AlertManager:
         self.last_sent: dict[str, float] = {}
         self._send = send or self._send_ntfy
 
-    def _send_ntfy(self, title: str, text: str, priority: str) -> None:
-        requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
-                      headers={"Title": title, "Priority": priority, "Tags": "teddy_bear"},
-                      timeout=10)
+    def _send_ntfy(self, title: str, text: str, priority: str) -> bool:
+        """Returns True only if ntfy accepted it. Result is printed (Render -> Logs)."""
+        try:
+            r = requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
+                              headers={"Title": title, "Priority": priority, "Tags": "teddy_bear"},
+                              timeout=10)
+            print(f"[NTFY] {r.status_code} topic={self.topic} prio={priority}: {text[:60]}"
+                  + ("" if r.ok else f" -> {r.text[:120]}"), flush=True)
+            return r.ok
+        except Exception as e:  # noqa: BLE001  (no internet / DNS / timeout)
+            print(f"[NTFY] FAILED topic={self.topic}: {e}", flush=True)
+            return False
 
     def maybe_notify(self, alert: str, mode: str | None = None, now: float | None = None,
                      detail: str = "") -> bool:
@@ -34,7 +42,6 @@ class AlertManager:
         now = now or time.time()
         if alert not in INFO_ALERTS and now - self.last_sent.get(alert, 0) < self.repeat_s:
             return False
-        self.last_sent[alert] = now
         text = ALERT_TEXT.get(alert, f"Alert: {alert}")
         if detail:
             text = f"{text} ({detail})"
@@ -43,5 +50,7 @@ class AlertManager:
         else:
             # In play mode the bear does not buzz, so the phone is the only warning.
             priority = "urgent" if (alert == "co_high" or mode == "play") else "high"
-        self._send("Guardian Bear", text, priority)
+        if self._send("Guardian Bear", text, priority) is False:
+            return False          # not sent -> not throttled, next message tries again
+        self.last_sent[alert] = now
         return True
