@@ -6,6 +6,7 @@ import requests
 
 ALERT_TEXT = {
     "co_high": "CO level is high near the bear. Check the room now.",
+    "co2_high": "CO2 is high in the room (stuffy air). Open a window.",
     "temp_high": "The room is too warm.",
     "temp_low": "The room is too cold.",
     "offline": "The bear has not sent data for a while (offline?).",
@@ -23,6 +24,11 @@ def _setting(name):
         return None
 
 
+def _env(name):
+    v = os.environ.get(name) or _setting(name) or ""
+    return str(v).strip().strip('"')
+
+
 def _log_event(kind, text):
     try:
         import storage
@@ -32,42 +38,79 @@ def _log_event(kind, text):
 
 
 class AlertManager:
+    """Phone notification channels (all free, chosen with environment variables):
+       ntfy     : NTFY_TOPIC (+ optional NTFY_TOKEN)
+       discord  : DISCORD_WEBHOOK_URL   (Discord app on the phone)
+       telegram : TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID
+    NOTIFY_CHANNEL=ntfy,discord,telegram picks which ones; default = every channel
+    that is configured. NOTIFY_CHANNEL=homelab: this copy sends nothing (the bridge on
+    the homelab sends from the home IP, because ntfy.sh limits Render's shared IP). A notification counts as sent if at least one channel worked.
+    """
+
     def __init__(self, ntfy_topic: str, repeat_s: int, send=None):
         self.topic = ntfy_topic
         self.repeat_s = repeat_s
         self.last_sent: dict[str, float] = {}
-        self.pause_until, self.backoff_s = 0.0, 0
-        self._send = send or self._send_ntfy
+        self.pause_until: dict[str, float] = {}
+        self.backoff_s: dict[str, int] = {}
+        self._send = send or self._send_all
 
-    def _send_ntfy(self, title: str, text: str, priority: str) -> bool:
-        """Returns True only if ntfy accepted it. The result is printed (Render -> Logs)
-        and also written to the dashboard event log, so problems are visible on screen."""
-        headers = {"Title": title, "Priority": priority, "Tags": "teddy_bear"}
-        # optional: access token of a free ntfy.sh account -> limits count per account,
-        # not per (shared) Render IP. Read straight from the environment as well.
-        token = (os.environ.get("NTFY_TOKEN") or _setting("NTFY_TOKEN") or "").strip().strip('"')
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        now = time.time()
-        if now < self.pause_until:               # back-off after an error: do not spam ntfy
+    # ---------------------------------------------------------------- channels
+    def _channels(self):
+        want = (_env("NOTIFY_CHANNEL") or "").lower()
+        have = {"ntfy": bool(self.topic),
+                "discord": bool(_env("DISCORD_WEBHOOK_URL")),
+                "telegram": bool(_env("TELEGRAM_BOT_TOKEN") and _env("TELEGRAM_CHAT_ID"))}
+        names = [c.strip() for c in want.split(",") if c.strip()] if want else list(have)
+        return [c for c in names if have.get(c)]
+
+    def _post(self, channel, title, text, priority):
+        if channel == "ntfy":
+            headers = {"Title": title, "Priority": priority, "Tags": "teddy_bear"}
+            token = _env("NTFY_TOKEN")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            return requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
+                                 headers=headers, timeout=10)
+        icon = "🚨" if priority == "urgent" else ("⚠️" if priority == "high" else "ℹ️")
+        if channel == "discord":
+            return requests.post(_env("DISCORD_WEBHOOK_URL"), timeout=10,
+                                 json={"username": "Guardian Bear", "content": f"{icon} **{title}**: {text}"})
+        if channel == "telegram":
+            return requests.post(f"https://api.telegram.org/bot{_env('TELEGRAM_BOT_TOKEN')}/sendMessage",
+                                 timeout=10, json={"chat_id": _env("TELEGRAM_CHAT_ID"),
+                                                   "text": f"{icon} {title}: {text}"})
+        raise ValueError(channel)
+
+    def _send_all(self, title: str, text: str, priority: str) -> bool:
+        """True if at least one channel accepted it. Every result is printed (Render ->
+        Logs) and written to the dashboard event log, so problems are visible on screen."""
+        if (_env("NOTIFY_CHANNEL") or "").lower() in ("homelab", "off", "none"):
+            return False      # another bridge (e.g. on the homelab) sends the phone alerts
+        chans = self._channels()
+        if not chans:
+            _log_event("alert", "No notification channel configured")
             return False
-        try:
-            r = requests.post(f"https://ntfy.sh/{self.topic}", data=text.encode("utf-8"),
-                              headers=headers, timeout=10)
-            ok, info = r.ok, f"ntfy {r.status_code}" + ("" if r.ok else f": {r.text[:90]}")
-        except Exception as e:  # noqa: BLE001  (no internet / DNS / timeout)
-            ok, info = False, f"ntfy FAILED: {str(e)[:90]}"
-        auth = "token" if token else "NO token"
-        if ok:
-            self.backoff_s = 0
-        else:   # 1 min, 2, 4 ... max 10 min between tries
-            self.backoff_s = min(600, max(60, self.backoff_s * 2))
-            self.pause_until = now + self.backoff_s
-            info += f" (next try in {self.backoff_s // 60} min)"
-        print(f"[NTFY] {info} topic={self.topic!r} auth={auth} prio={priority}", flush=True)
-        _log_event("ntfy" if ok else "alert",
-                   f"Phone notified ({priority}, {auth})" if ok else f"{info} [{auth}]")
-        return ok
+        any_ok, now = False, time.time()
+        for ch in chans:
+            if now < self.pause_until.get(ch, 0):     # back-off after an error: no spam
+                continue
+            try:
+                r = self._post(ch, title, text, priority)
+                ok, info = r.ok, f"{ch} {r.status_code}" + ("" if r.ok else f": {r.text[:80]}")
+            except Exception as e:  # noqa: BLE001  (no internet / DNS / timeout)
+                ok, info = False, f"{ch} FAILED: {str(e)[:80]}"
+            if ok:
+                self.backoff_s[ch] = 0
+                any_ok = True
+                _log_event("ntfy", f"Phone notified via {ch} ({priority})")
+            else:   # 1 min, 2, 4 ... max 10 min between tries
+                self.backoff_s[ch] = min(600, max(60, self.backoff_s.get(ch, 0) * 2))
+                self.pause_until[ch] = now + self.backoff_s[ch]
+                info += f" (next try in {self.backoff_s[ch] // 60} min)"
+                _log_event("alert", info)
+            print(f"[NOTIFY] {info} prio={priority}", flush=True)
+        return any_ok
 
     def maybe_notify(self, alert: str, mode: str | None = None, now: float | None = None,
                      detail: str = "") -> bool:

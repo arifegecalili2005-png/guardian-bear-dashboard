@@ -18,6 +18,8 @@ from conf import S
 
 def _detail(msg: dict) -> str:
     parts = []
+    if msg.get("co2_ppm") is not None:
+        parts.append(f"CO2 {msg['co2_ppm']} ppm")
     if msg.get("co_ppm") is not None:
         parts.append(f"CO {msg['co_ppm']} ppm")
     if msg.get("temp_c") is not None:
@@ -58,7 +60,7 @@ def run_bridge(stop: threading.Event | None = None) -> None:
                 storage.insert_event(con, "online", "Alarm cleared")
                 alerts.maybe_notify("cleared", detail=_detail(msg))
             last_seen["alert"] = alert
-        print(f"seq={msg.get('seq')} co={msg.get('co_ppm')} t={msg.get('temp_c')} alert={alert or '-'}")
+        print(f"seq={msg.get('seq')} co2={msg.get('co2_ppm')} co={msg.get('co_ppm')} t={msg.get('temp_c')} alert={alert or '-'}")
 
     def watchdog():
         """Cloud watchdog: if the bear goes silent, tell the parents once."""
